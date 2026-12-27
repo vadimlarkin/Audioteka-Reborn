@@ -687,6 +687,8 @@ def build_masks():
         pen = Pen(size)
         draw(pen)
         sheet.add(name, pen.out())
+    for part in ('disc', 'name', 'glint'):
+        sheet.add('vinyl_' + part, Image.open(ROOT / f'assets/icons/vinyl-{part}.png'))
     return sheet.finish()
 
 

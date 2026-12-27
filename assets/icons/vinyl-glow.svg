@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360" role="img">
+  <title>Аудиотека · Винил</title>
+  <rect width="100%" height="100%" fill="#000"/>
+  <g fill="#fff"><g transform="translate(240 145)"><path fill-rule="evenodd" d="M-47 0A47 47 0 1 1 47 0A47 47 0 1 1 -47 0ZM-38 0A38 38 0 1 0 38 0A38 38 0 1 0 -38 0Z"/>
+    <path d="M-40 10H-25L-4 -26H4L25 10H40L36 18H20L0 -16L-20 18H-36ZM-4 10H4V18H-4Z"/></g>
+  <g transform="translate(127 222)"><g id="audioteka" fill-rule="evenodd">
+    <path d="M0 20 9.5 0H12.5L22 20H18.3L16.3 15.6H5.7L3.7 20ZM7 12.6H15L11 3.9Z"/>
+    <path transform="translate(-6 0)" d="M29 0H33L39.5 11 45.3 0H49L38.2 20H34.4L37.6 14.4Z"/>
+    <path transform="translate(-11 0)" d="M56 17H58L62 0H75V17H78V24H74.8V20H59.2V24H56ZM61.5 17H71.6V3H64.7Z"/>
+    <path transform="translate(-10 0)" d="M86 0H89.4V14.5L102 0H105V20H101.6V5.5L89 20H86Z"/>
+    <path transform="translate(-10 0)" d="M113 10a10.5 10.5 0 1 1 21 0a10.5 10.5 0 1 1 -21 0ZM116.4 10a7.1 7.4 0 1 0 14.2 0a7.1 7.4 0 1 0 -14.2 0Z"/>
+    <path transform="translate(-13 0)" d="M141 0H160V3H152.2V20H148.8V3H141Z"/>
+    <path transform="translate(-15 0)" d="M168 0H184V3H171.4V8.4H182V11.4H171.4V17H184V20H168Z"/>
+    <path transform="translate(-15 0)" d="M193 0H196.4V8.4H200L207.5 0H212L203 9.8L212.5 20H208L200 11.5H196.4V20H193Z"/>
+    <path transform="translate(-14 0)" d="M218 20 227.5 0H230.5L240 20H236.3L234.3 15.6H223.7L221.7 20ZM225 12.6H233L229 3.9Z"/>
+  </g></g></g>
+  <defs>
+    <radialGradient id="bloom">
+      <stop stop-color="#fff"/>
+      <stop offset=".18" stop-color="#fff" stop-opacity=".85"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".43"/>
+      <stop offset=".68" stop-color="#fff" stop-opacity=".105"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="spark">
+      <stop stop-color="#fff"/>
+      <stop offset=".36" stop-color="#fff"/>
+      <stop offset=".6" stop-color="#fff" stop-opacity=".77"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g id="progress" transform="translate(127 252)">
+    <rect width="226" height="2" fill="#303030"/>
+    <rect id="fill" width="226" height="2" fill="#fff">
+      <animate attributeName="width" values="0;0;226;226" keyTimes="0;0.08;0.76;1"
+               calcMode="spline" keySplines="0 0 1 1;0.333333 0 0.666667 1;0 0 1 1"
+               dur="4s" repeatCount="indefinite"/>
+    </rect>
+    <g id="glint" transform="translate(226 1)" opacity="0">
+      <animateTransform attributeName="transform" type="translate"
+        values="0 1;0 1;226 1;226 1" keyTimes="0;0.08;0.76;1"
+        calcMode="spline" keySplines="0 0 1 1;0.333333 0 0.666667 1;0 0 1 1"
+        dur="4s" repeatCount="indefinite"/>
+      <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.05;0.115;0.76;0.85;1"
+        dur="4s" repeatCount="indefinite"/>
+      <g fill="url(#bloom)">
+        <ellipse rx="17" ry="12" opacity=".34"/>
+        <ellipse rx="8" ry="7" opacity=".72"/>
+        <ellipse rx="20" ry="2.1" opacity=".86"/>
+        <ellipse rx="1.85" ry="10.5" opacity=".90"/>
+      </g>
+      <circle r="3.9" fill="url(#spark)"/>
+    </g>
+  </g>
+</svg>

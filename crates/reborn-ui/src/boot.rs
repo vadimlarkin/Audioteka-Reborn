@@ -1,10 +1,8 @@
-//! Startup, failure and shutdown screens: the lowercase "reborn" wordmark over
-//! a faint cool glow, one hairline progress bar with a leading dot and one
-//! tracked-caps status line. The early splash in Y2Linux draws the same group
-//! from this module's layout and phase table (`reborn-preview` exports both),
-//! so the hand-off frame is identical.
+//! Vinyl startup and handoff. The early KMS process and the first player frame
+//! use the same coverage masks. Shutdown and system updates keep their own layout.
 use crate::{
     canvas::Canvas,
+    maskdata,
     text::Face,
     theme::{color, fade, HEIGHT, WIDTH},
 };
@@ -67,16 +65,16 @@ pub const BOOT_PHASES: &[BootPhase] = &[
     phase("conn_wifi", "Starting Wi-Fi", 600),
     phase("conn_bluetooth_wait", "Starting Bluetooth", 620),
     phase("conn_bluetooth", "Starting Bluetooth", 680),
-    phase("system_ready", "Starting Reborn", 700),
-    phase("model_restored", "Starting Reborn", 730),
+    phase("system_ready", "Starting player", 700),
+    phase("model_restored", "Starting player", 730),
     phase("graphics_ready", "Loading music library", 770),
     phase("storage_ready", "Loading music library", 800),
     phase("library_workers_ready", "Starting audio", 850),
     phase("core_services_ready", "Starting audio", 880),
     phase("audio_ready", "Starting connectivity", 910),
-    phase("radio_workers_ready", "Starting Reborn", 940),
-    phase("runtime_ready", "Starting Reborn", 970),
-    phase("ready", "Starting Reborn", 1000),
+    phase("radio_workers_ready", "Starting player", 940),
+    phase("runtime_ready", "Starting player", 970),
+    phase("ready", "Starting player", 1000),
 ];
 
 /// A stage that means startup cannot continue (the initramfs rescue shell).
@@ -88,17 +86,23 @@ pub const BOOT_FAILURE_LABELS: [&str; 3] = [
     "Hold Power for 10 seconds,",
     "then turn it on again.",
 ];
-/// The status line of the last phase; the dissolve into the UI keeps it.
-pub const BOOT_FINAL_LABEL: &str = "Starting Reborn";
+/// Diagnostic phase names are never painted during normal boot.
+pub const BOOT_FINAL_LABEL: &str = "Starting player";
 
-/// Vertical centre of the wordmark.
+pub const BAR_W: f32 = 226.;
+pub const BAR_X: f32 = (WIDTH - BAR_W) / 2.;
+pub const BAR_Y: f32 = 252.;
+pub const BAR_TRACK: u32 = 0x303030FF;
+pub const BAR_FILL: u32 = 0xFFFFFFFF;
+
+/// Vertical centre of the shutdown wordmark.
 pub const MARK_Y: f32 = 164.;
 pub const MARK_TRACKING: f32 = 3.;
-pub const BAR_W: f32 = 124.;
-pub const BAR_X: f32 = 178.;
-pub const BAR_Y: f32 = 204.;
+const CLOSE_W: f32 = 124.;
+const CLOSE_X: f32 = 178.;
+const CLOSE_Y: f32 = 204.;
 pub const BAR_H: f32 = 2.;
-/// Centre line of the status text, and the failure headline.
+/// Centre line of the shutdown status text.
 pub const LABEL_Y: f32 = 230.;
 pub const FAILURE_LINE_PITCH: f32 = 22.;
 const LABEL_TRACKING: f32 = 1.6;
@@ -108,12 +112,12 @@ const MARK_COLOR: u32 = color::TEXT;
 const GLOW_COLOR: u32 = 0x464E6228;
 const BAR_TRACK_RGB: u32 = 0x2D2E30;
 /// Opaque colours: the early splash paints them without blending.
-pub const BAR_TRACK: u32 = BAR_TRACK_RGB << 8 | 0xFF;
-pub const BAR_FILL: u32 = color::TEXT;
+const CLOSE_TRACK: u32 = BAR_TRACK_RGB << 8 | 0xFF;
+const CLOSE_FILL: u32 = color::TEXT;
 
 /// Frames of the reveal of the first UI frame (≈0.34 s at the UI's 34 ms
 /// cadence). The first frame is the full boot screen, so the hand-off is
-/// seamless; the last is the UI alone. The bar and status line finish first,
+/// seamless; the last is the UI alone. The light fades first,
 /// then the wordmark lifts slightly while the UI dissolves in.
 pub const BOOT_FADE_FRAMES: u8 = 10;
 const REVEAL_LIFT: f32 = 8.;
@@ -148,20 +152,20 @@ fn mark_at(c: &mut Canvas, opacity: f32, lift: f32) {
 }
 
 /// The hairline track with `fill` (0..=1) drawn from the left and a leading dot.
-fn bar(c: &mut Canvas, fill: f32, opacity: f32) {
+fn closing_bar(c: &mut Canvas, fill: f32, opacity: f32) {
     let fill = fill.clamp(0., 1.);
-    c.rect(BAR_X, BAR_Y, BAR_W, BAR_H, fade(BAR_TRACK, opacity));
-    let lit = (BAR_W * fill).round();
-    c.rect(BAR_X, BAR_Y, lit, BAR_H, fade(BAR_FILL, opacity));
+    c.rect(CLOSE_X, CLOSE_Y, CLOSE_W, BAR_H, fade(CLOSE_TRACK, opacity));
+    let lit = (CLOSE_W * fill).round();
+    c.rect(CLOSE_X, CLOSE_Y, lit, BAR_H, fade(CLOSE_FILL, opacity));
     if lit >= 3. && fill < 1. {
         // Hard-edged pixels, so the early splash can draw the identical dot.
         for (row, (offset, width)) in DOT.into_iter().enumerate() {
             c.rect(
-                BAR_X + lit - 3. + offset,
-                BAR_Y - 2. + row as f32,
+                CLOSE_X + lit - 3. + offset,
+                CLOSE_Y - 2. + row as f32,
                 width,
                 1.,
-                fade(BAR_FILL, opacity),
+                fade(CLOSE_FILL, opacity),
             );
         }
     }
@@ -201,53 +205,88 @@ fn failure_line(c: &mut Canvas, index: usize, y: f32, text: &str) {
 
 /// Where failure line `index` sits.
 pub fn failure_line_y(index: usize) -> f32 {
+    const HEADLINE: f32 = 272.;
     if index == 0 {
-        LABEL_Y
+        HEADLINE
     } else {
-        LABEL_Y + 8. + FAILURE_LINE_PITCH * index as f32
+        HEADLINE + 8. + FAILURE_LINE_PITCH * index as f32
     }
 }
 
 fn group(c: &mut Canvas, fill: f32, text: &str, opacity: f32) {
     mark(c, opacity);
-    bar(c, fill, opacity);
+    closing_bar(c, fill, opacity);
     status(c, LABEL_Y, text, opacity);
 }
 
-fn background() -> Canvas {
+fn background(rgb: u32) -> Canvas {
     let mut c = Canvas::new();
-    c.rect(0., 0., WIDTH, HEIGHT, color::BG);
+    c.rect(0., 0., WIDTH, HEIGHT, rgb);
     c
 }
 
-/// The complete boot screen at `fill` (0..=1) with the status `text`.
-pub fn boot_screen(fill: f32, text: &str) -> Vec<Quad> {
-    let mut c = background();
-    group(&mut c, fill, text, 1.);
+fn sprite(c: &mut Canvas, src: [u16; 4], x: f32, y: f32, opacity: f32) {
+    let w = f32::from(src[2]);
+    let h = f32::from(src[3]);
+    c.masked(src, x - w / 2., y, w, h, fade(BAR_FILL, opacity));
+}
+
+fn vinyl(c: &mut Canvas, opacity: f32, lift: f32) {
+    sprite(c, maskdata::VINYL_DISC, WIDTH / 2., 97. - lift, opacity);
+    sprite(c, maskdata::VINYL_NAME, WIDTH / 2., 220. - lift, opacity);
+}
+
+fn glint(c: &mut Canvas, x: f32, opacity: f32) {
+    let src = maskdata::VINYL_GLINT;
+    let y = BAR_Y + (BAR_H - f32::from(src[3])) / 2.;
+    sprite(c, src, x, y, opacity);
+}
+
+fn underline(c: &mut Canvas, fill: f32, opacity: f32, light: f32) {
+    let width = (BAR_W * fill.clamp(0., 1.)).round();
+    if width < BAR_W {
+        c.rect(BAR_X, BAR_Y, BAR_W, BAR_H, fade(BAR_TRACK, opacity));
+    }
+    c.rect(BAR_X, BAR_Y, width, BAR_H, fade(BAR_FILL, opacity));
+    if width > 0. {
+        glint(c, BAR_X + width, light);
+    }
+}
+
+/// Keep the phase text in diagnostics only.
+pub fn boot_screen(fill: f32, _text: &str) -> Vec<Quad> {
+    let mut c = background(color::BLACK);
+    vinyl(&mut c, 1., 0.);
+    underline(&mut c, fill, 1., 1.);
     c.finish()
 }
 
-/// The splash's failure screen: the wordmark, a headline and two plain lines.
 pub fn boot_failure_screen() -> Vec<Quad> {
-    let mut c = background();
-    mark(&mut c, 1.);
+    let mut c = background(color::BLACK);
+    vinyl(&mut c, 1., 0.);
     for (i, line) in BOOT_FAILURE_LABELS.iter().enumerate() {
         failure_line(&mut c, i, failure_line_y(i), line);
     }
     c.finish()
 }
 
-/// Wordmark only; the splash decodes it from this frame.
 pub fn boot_mark_frame() -> Vec<Quad> {
-    let mut c = background();
-    mark(&mut c, 1.);
+    let mut c = background(color::BLACK);
+    vinyl(&mut c, 1., 0.);
+    c.finish()
+}
+
+/// The mask for the early renderer, centred on the start of the underline.
+pub fn boot_glint_frame() -> Vec<Quad> {
+    let mut c = Canvas::new();
+    glint(&mut c, BAR_X, 1.);
     c.finish()
 }
 
 /// One text line only, centred on `y`; the splash decodes it from this frame.
 /// Failure lines use their own styles, everything else is a status line.
 pub fn boot_label_frame(text: &str, y: f32) -> Vec<Quad> {
-    let mut c = background();
+    let mut c = background(color::BLACK);
     match BOOT_FAILURE_LABELS.iter().position(|line| *line == text) {
         Some(i) => failure_line(&mut c, i, y, text),
         None => status(&mut c, y, text, 1.),
@@ -255,35 +294,29 @@ pub fn boot_label_frame(text: &str, y: f32) -> Vec<Quad> {
     c.finish()
 }
 
-/// Reveal the first UI frame. `remaining` runs from 1 (the boot screen, bar
-/// full, identical to the splash's last frame) to 0 (the UI alone); no frame is
-/// ever blank. The bar and status line fade out first; then the wordmark lifts
-/// a few pixels and dissolves together with the cover, on an ease-in-out curve.
+/// The first frame equals the Linux READY frame. The glint fades into a
+/// solid underline before the logo lifts away, without stalling startup.
 pub fn boot_transition(ui: Vec<Quad>, remaining: f32) -> Vec<Quad> {
     let t = 1. - remaining.clamp(0., 1.);
-    let chrome = 1. - smooth(t / 0.4);
-    let reveal = smooth((t - 0.2) / 0.8);
-    let mut quads = with_overlay(ui, 1. - reveal);
+    let light = 1. - smooth(t / 0.3);
+    let line = 1. - smooth((t - 0.3) / 0.3);
+    let reveal = smooth((t - 0.3) / 0.7);
+    let mut quads = overlay(ui, 1. - reveal, color::BLACK);
     let mut c = Canvas::new();
-    mark_at(&mut c, 1. - reveal, REVEAL_LIFT * reveal);
-    if chrome > 0. {
-        bar(&mut c, 1., chrome);
-        status(&mut c, LABEL_Y, BOOT_FINAL_LABEL, chrome);
-    }
+    vinyl(&mut c, 1. - reveal, REVEAL_LIFT * reveal);
+    underline(&mut c, 1., line, light);
     quads.extend(c.finish());
     quads
 }
 
 /// Cover `quads` with the background at `alpha` (0 transparent, 1 opaque).
-pub fn with_overlay(mut quads: Vec<Quad>, alpha: f32) -> Vec<Quad> {
+pub fn with_overlay(quads: Vec<Quad>, alpha: f32) -> Vec<Quad> {
+    overlay(quads, alpha, color::BG)
+}
+
+fn overlay(mut quads: Vec<Quad>, alpha: f32, rgb: u32) -> Vec<Quad> {
     let a = (alpha.clamp(0., 1.) * 255.).round() as u32;
-    quads.push(Quad::rect(
-        0.,
-        0.,
-        WIDTH,
-        HEIGHT,
-        (color::BG & 0xFFFF_FF00) | a,
-    ));
+    quads.push(Quad::rect(0., 0., WIDTH, HEIGHT, (rgb & 0xFFFF_FF00) | a));
     for q in &mut quads {
         if alpha >= 1. {
             q.focus_target = false;
@@ -415,7 +448,7 @@ pub fn shutdown_frame(ui: &[Quad], frame: usize, closing: &str, plan: ShutdownPl
         return quads;
     }
     let mut step = frame - plan.close_frame;
-    let mut c = background();
+    let mut c = background(color::BG);
     if plan.low_battery {
         if step < LOW_HOLD_FRAMES {
             let t = smooth((step + 1) as f32 / 4.);
@@ -443,7 +476,7 @@ pub fn shutdown_frame(ui: &[Quad], frame: usize, closing: &str, plan: ShutdownPl
         // The bar and its label fade out; the wordmark stays lit.
         let t = 1. - smooth((step + 1) as f32 / VANISH_FRAMES as f32);
         mark(&mut c, 1.);
-        bar(&mut c, 0.14, t);
+        closing_bar(&mut c, 0.14, t);
         status(&mut c, LABEL_Y, closing, t);
         return c.finish();
     }
@@ -557,7 +590,7 @@ mod tests {
                     })
             })
             .collect::<Vec<_>>();
-        assert_eq!(widths, [0., 31., 74., 124., 124.]);
+        assert_eq!(widths, [0., 57., 136., 226., 226.]);
     }
 
     fn glyph_alpha(quads: &[Quad], from: usize) -> u32 {
@@ -572,7 +605,9 @@ mod tests {
     fn reveal_starts_as_the_boot_screen_and_ends_as_the_ui() {
         let ui = vec![Quad::rect(0., 0., 480., 360., color::GLASS_STRONG)];
         let first = boot_transition(ui.clone(), 1.);
-        let overlay = first.iter().find(|q| q.w == 480. && q.color == color::BG);
+        let overlay = first
+            .iter()
+            .find(|q| q.w == 480. && q.color == color::BLACK);
         assert!(overlay.is_some(), "opaque cover on the first reveal frame");
         assert!(first.iter().all(|q| !q.focus_target));
         // The first reveal frame draws the same group as the splash's last.
@@ -585,29 +620,40 @@ mod tests {
         let cover = |quads: &[Quad]| {
             quads
                 .iter()
-                .find(|q| q.w == 480. && q.color & 0xFFFF_FF00 == color::BG & 0xFFFF_FF00)
+                .find(|q| q.w == 480. && q.color & 0xFFFF_FF00 == color::BLACK & 0xFFFF_FF00)
                 .map_or(0, |q| q.color & 0xFF)
         };
-        // "reborn" is the first six glyphs, the status line follows.
+        let alpha = |quads: &[Quad], src| {
+            quads
+                .iter()
+                .find(|q| q.src == src)
+                .map_or(0, |q| q.color & 0xFF)
+        };
+        let held = boot_transition(ui.clone(), 0.7);
+        assert_eq!(alpha(&held, maskdata::VINYL_GLINT), 0);
+        assert!(held.iter().any(|q| q.w == BAR_W && q.color == BAR_FILL));
+        assert!(held
+            .iter()
+            .all(|q| !matches!(q.tex, reborn_graphics::Tex::Font(_))));
         let (mut cover_before, mut mark_before, mut chrome_before) = (256, 256, 256);
         let mut lift_before = 0.;
         for step in (1..=BOOT_FADE_FRAMES).rev() {
             let quads = boot_transition(ui.clone(), f32::from(step) / f32::from(BOOT_FADE_FRAMES));
             let (c, m, s) = (
                 cover(&quads),
-                glyph_alpha(&quads, 0),
-                glyph_alpha(&quads, 6),
+                alpha(&quads, maskdata::VINYL_DISC),
+                alpha(&quads, maskdata::VINYL_GLINT),
             );
             assert!(c <= cover_before && m <= mark_before && s <= chrome_before);
             (cover_before, mark_before, chrome_before) = (c, m, s);
             let y = quads
                 .iter()
-                .find(|q| matches!(q.tex, reborn_graphics::Tex::Font(_)))
+                .find(|q| q.src == maskdata::VINYL_DISC)
                 .unwrap()
                 .y;
             let lift = first
                 .iter()
-                .find(|q| matches!(q.tex, reborn_graphics::Tex::Font(_)))
+                .find(|q| q.src == maskdata::VINYL_DISC)
                 .unwrap()
                 .y
                 - y;
@@ -618,11 +664,11 @@ mod tests {
             lift_before = lift;
         }
         let mid = boot_transition(ui.clone(), 0.55);
-        assert_eq!(glyph_alpha(&mid, 6), 0, "status already faded");
-        assert!(glyph_alpha(&mid, 0) > 180 && cover(&mid) > 180);
+        assert_eq!(alpha(&mid, maskdata::VINYL_GLINT), 0, "light already faded");
+        assert!(alpha(&mid, maskdata::VINYL_DISC) > 180 && cover(&mid) > 180);
         let last = boot_transition(ui, 1. / f32::from(BOOT_FADE_FRAMES));
-        assert!(cover(&last) < 30 && glyph_alpha(&last, 0) < 30);
-        assert_eq!(glyph_alpha(&last, 6), 0);
+        assert!(cover(&last) < 30 && alpha(&last, maskdata::VINYL_DISC) < 30);
+        assert_eq!(alpha(&last, maskdata::VINYL_GLINT), 0);
     }
 
     #[test]
@@ -649,17 +695,17 @@ mod tests {
         let fill = |frame| {
             shutdown_frame(&ui, frame, "Shutting down", plan)
                 .iter()
-                .find(|q| q.color & 0xFFFF_FF00 == BAR_FILL & 0xFFFF_FF00 && q.h == BAR_H)
+                .find(|q| q.color & 0xFFFF_FF00 == CLOSE_FILL & 0xFFFF_FF00 && q.h == BAR_H)
                 .map_or(0., |q| q.w)
         };
         // The bar is full while saving, then drains monotonically.
-        assert_eq!(fill(plan.close_frame - 1), BAR_W);
-        let mut last = BAR_W + 1.;
+        assert_eq!(fill(plan.close_frame - 1), CLOSE_W);
+        let mut last = CLOSE_W + 1.;
         for frame in plan.close_frame..plan.close_frame + CLOSING_FRAMES + LAST_STEP_FRAMES {
             assert!(fill(frame) <= last, "frame {frame}");
             last = fill(frame);
         }
-        assert!(last < BAR_W * 0.2 && last > 0.);
+        assert!(last < CLOSE_W * 0.2 && last > 0.);
         // The wordmark outlives the bar, then everything dims to a point of light.
         let after_bar = plan.close_frame + CLOSING_FRAMES + LAST_STEP_FRAMES + VANISH_FRAMES;
         assert_eq!(fill(after_bar), 0.);

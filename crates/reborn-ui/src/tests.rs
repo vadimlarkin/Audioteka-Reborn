@@ -3582,7 +3582,7 @@ fn storage_battery_and_pc_transfer_present_user_states() {
 #[test]
 fn boot_and_shutdown_frames_are_dark_and_end_black() {
     let boot = boot_screen(0., "Starting system");
-    assert_eq!(boot[0].color, theme::color::BG);
+    assert_eq!(boot[0].color, theme::color::BLACK);
     assert_eq!(focus_target_count(&boot), 0);
     let ui_frame = radios().draw(&app(Screen::Home), &library(), false);
     for low in [false, true] {
@@ -3607,7 +3607,10 @@ fn boot_and_shutdown_frames_are_dark_and_end_black() {
     );
     assert_eq!(black_frame()[0].color, theme::color::BLACK);
     let halfway = boot_transition(ui_frame, 0.5);
-    assert!(drawn_text(&halfway).contains("reborn"));
+    for src in [maskdata::VINYL_DISC, maskdata::VINYL_NAME] {
+        assert!(halfway.iter().any(|q| q.src == src && q.color & 0xFF > 0));
+    }
+    assert!(!drawn_text(&halfway).contains("reborn"));
 }
 
 #[test]

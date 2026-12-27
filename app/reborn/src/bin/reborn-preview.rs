@@ -2599,28 +2599,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         manifest.push(name.into());
     }
-    // Everything the early splash needs to draw the same screens: the phase
-    // table, the layout and the rendered wordmark and status lines. Consumed by
-    // Y2Linux `tools/graphics/make-splash-mark.py`.
-    let mut texts = reborn_ui::BOOT_PHASES
+    // Only failures have visible text. Keep milestone names for diagnostics.
+    let texts = reborn_ui::BOOT_FAILURE_LABELS
         .iter()
-        .map(|p| (p.label, reborn_ui::LABEL_Y))
+        .enumerate()
+        .map(|(i, line)| (*line, reborn_ui::failure_line_y(i)))
         .collect::<Vec<_>>();
-    for (i, line) in reborn_ui::BOOT_FAILURE_LABELS.iter().enumerate() {
-        texts.push((*line, reborn_ui::failure_line_y(i)));
-    }
-    let mut seen = vec![];
-    texts.retain(|t| {
-        let fresh = !seen.contains(&(t.0, t.1.to_bits()));
-        seen.push((t.0, t.1.to_bits()));
-        fresh
-    });
     fs::write(
         output.join("boot-layout.json"),
         serde_json::to_vec_pretty(&json!({
             "schema": "org.reborn.boot-layout/v1",
             "width": 480, "height": 360,
-            "background": 0x06070Au32,
+            "background": 0u32,
+            "glint": reborn_ui::boot_glint_frame(),
             "bar": {"x": reborn_ui::BAR_X, "y": reborn_ui::BAR_Y, "w": reborn_ui::BAR_W,
                     "h": reborn_ui::BAR_H, "track": reborn_ui::BAR_TRACK >> 8,
                     "fill": reborn_ui::BAR_FILL >> 8},
