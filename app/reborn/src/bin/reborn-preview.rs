@@ -612,6 +612,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cases.push(($name, $m, Box::new($f)))
         };
     }
+    if args.iter().any(|a| a == "--ratings") {
+        case!("rating-menu", at(Screen::Update, ""), |ui, m| {
+            m.sync_status = "Up to date".into();
+            m.navigation.focus = ui
+                .rows(m, &m.library.tracks)
+                .iter()
+                .position(|row| row.key == "sync_now")
+                .unwrap_or_default();
+        });
+        for (name, index, stars) in [
+            ("rating", 0, 3),
+            ("rating-long", 11, 5),
+            ("rating-empty", 2, 0),
+        ] {
+            case!(name, at(Screen::NowPlaying, ""), move |_, m| {
+                let song = &mut m.library.tracks[index];
+                if stars == 0 {
+                    song.path = "/missing-cover.flac".into();
+                    song.artwork = false;
+                    song.album = "Unknown album".into();
+                }
+                m.navigation.modal = Some(reborn_core::Modal::Rating(song.path.clone()));
+                m.navigation.modal_focus = stars;
+            });
+        }
+    }
     let orange = 0xFF965AFFu32;
     let teal = 0x5AE6CDFFu32;
     // Audiobooks (Beta 8.19)
@@ -2463,6 +2489,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let keys: Vec<u64> = tracks().iter().map(reborn_ui::art_key).collect();
     let mut home = vec![];
     for (name, mut m, setup) in cases {
+        if args.iter().any(|a| a == "--ratings") && !name.starts_with("rating") {
+            continue;
+        }
         let mut ui = ui();
         ui.skin = skin.clone();
         ui.light = light;
@@ -2471,7 +2500,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // 09:41 UTC.
         ui.clock_fixed = Some(1_791_798_060);
         setup(&mut ui, &mut m);
-        ui.set_resident_thumbs(keys.clone());
+        if name != "rating-empty" {
+            ui.set_resident_thumbs(keys.clone());
+        }
         let tracks = std::mem::take(&mut m.library.tracks);
         ui.normalize(&mut m, &tracks);
         m.library.tracks = tracks;

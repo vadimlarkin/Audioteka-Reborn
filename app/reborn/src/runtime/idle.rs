@@ -2,6 +2,22 @@
 use crate::*;
 use reborn_platform::power::AwakeReason;
 
+// Shared probe against the downloader's exclusive flock. Keep the probe
+// through the radio command so a new attempt cannot race power-down.
+// The file itself may survive a crash. Only a live lock counts.
+const SYNC_LOCK: &str = "/run/audioteka/active.lock";
+
+fn idle_permit(path: &std::path::Path) -> Result<Option<std::fs::File>, ()> {
+    let Ok(file) = std::fs::File::open(path) else {
+        return Ok(None);
+    };
+    match file.try_lock_shared() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Err(()),
+        Err(_) => Ok(None),
+    }
+}
+
 impl Runtime {
     /// Block Wi-Fi at runtime once the player has been dark and idle on battery
     /// long enough. The saved preference is untouched; wake restores the radio.
@@ -36,6 +52,9 @@ impl Runtime {
         ) {
             return;
         }
+        let Ok(_permit) = idle_permit(SYNC_LOCK.as_ref()) else {
+            return;
+        };
         match wifi::radio(false, false) {
             Ok(()) => {
                 self.wifi_idle_off = true;
@@ -224,6 +243,9 @@ impl Runtime {
                 >= reborn_core::platform::sleep_retry_seconds(self.sleep_refusals)
         });
         if due && retry_over {
+            let Ok(_permit) = idle_permit(SYNC_LOCK.as_ref()) else {
+                return self.publish_awake(AwakeReason::Busy);
+            };
             // Platform owns fresh USB/battery/workload checks and the operation
             // locks. Preparation drains the DB and closes PCM before entry.
             let _ = self.effect(Effect::Platform(reborn_core::PlatformTask::SleepRequest));
@@ -304,7 +326,10 @@ impl Runtime {
     /// The moments a dark, quiet loop owes a pass: the automatic sleep,
     /// Wi-Fi's idle power-down, the end of a held pause and the sleep timer.
     pub(crate) fn dark_timers(&self) -> impl Iterator<Item = Instant> {
-        let sleep = self.dark_since.map(|dark| {
+        let idle_since = self
+            .dark_since
+            .filter(|_| idle_permit(SYNC_LOCK.as_ref()).is_ok());
+        let sleep = idle_since.map(|dark| {
             dark::automatic_sleep_at(
                 dark,
                 self.last_activity,
@@ -313,8 +338,7 @@ impl Runtime {
                 self.headset_paused,
             )
         });
-        let wifi = self
-            .dark_since
+        let wifi = idle_since
             .filter(|_| {
                 !self.wifi_idle_off
                     && !self.wifi_idle_failed
@@ -438,5 +462,54 @@ impl Runtime {
                 Ok(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sync_idle_tests {
+    use super::*;
+    #[test]
+    fn dark_sync_holds_only_automatic_timers() {
+        let path = std::env::temp_dir().join(format!("reborn-sync-{}.lock", std::process::id()));
+        let owner = std::fs::File::create(&path).unwrap();
+        owner.lock().unwrap();
+        let now = Instant::now();
+        for elapsed in [60, 300, 301, 900] {
+            let idle = idle_permit(&path).is_ok();
+            assert!(
+                !(idle
+                    && reborn_core::platform::wifi_idle_power_down(
+                        elapsed, true, false, true, false
+                    ))
+            );
+            assert!(
+                !(idle
+                    && reborn_core::platform::automatic_sleep_due(
+                        true,
+                        Some(elapsed),
+                        elapsed,
+                        None,
+                        false,
+                        false
+                    ))
+            );
+            let timers = idle.then_some(now - Duration::from_secs(elapsed));
+            assert_eq!(dark::pass_wait(now, timers, now), dark::PASS);
+        }
+        drop(owner);
+        let permit = idle_permit(&path).unwrap();
+        assert!(permit.is_some());
+        assert!(reborn_core::platform::wifi_idle_power_down(
+            301, true, false, true, false
+        ));
+        assert!(reborn_core::platform::automatic_sleep_due(
+            true,
+            Some(301),
+            301,
+            None,
+            false,
+            false
+        ));
+        std::fs::remove_file(path).unwrap();
     }
 }

@@ -1,6 +1,16 @@
 //! The rows a screen lists: catalog, queue, context and modal menus.
 use crate::*;
 
+fn rating_row(m: &AppModel, track: &Track) -> Item {
+    let stars = m.play_stats.rating(&track.path);
+    let value = if stars == 0 {
+        "Unrated".into()
+    } else {
+        format!("{stars}/5")
+    };
+    Item::new("Rating", "rate_song").with_secondary(value)
+}
+
 impl Ui {
     fn playing_rows(&self, m: &AppModel, tracks: &[Track]) -> Vec<Item> {
         let Some(current) = m.current() else {
@@ -49,6 +59,7 @@ impl Ui {
             self.favorite_row(m, tracks, self.current_index(m, tracks)),
             Item::new("Add to Playlist…", "add_playlist"),
             Item::new("Lyrics", "lyrics"),
+            rating_row(m, current),
             // Back to where the music came from (#25, #60): the Go to
             // row of that place, Go to Album's for a playlist or folder.
             match self.origin_label(m) {
@@ -359,12 +370,16 @@ impl Ui {
             .and_then(|key| key.strip_prefix("track:"))
             .and_then(|i| i.parse::<usize>().ok())
         {
+            let Some(track) = tracks.get(index) else {
+                return vec![];
+            };
             // Every song menu reads the same (8.36): Play Next, Add to Queue,
             // what this list can change, keep it, go to it, then many songs.
             let mut rows = vec![
                 Item::new("Play Next", "play_next"),
                 Item::new("Add to Queue", "add_queue"),
                 self.favorite_row(m, tracks, Some(index)),
+                rating_row(m, track),
                 Item::new("Add to Playlist…", "add_playlist"),
                 Item::new("Go to Album", "go_album"),
                 Item::new("Go to Artist", "go_artist"),
@@ -460,6 +475,16 @@ impl Ui {
         match m.navigation.modal {
             Some(Modal::ContextMenu) => self.context_rows(m, tracks),
             Some(Modal::PlaylistPicker) => self.picker_rows(m),
+            Some(Modal::Rating(_)) => (0..=5)
+                .map(|n| {
+                    let label = match n {
+                        0 => "Clear Rating".into(),
+                        1 => "1 star".into(),
+                        _ => format!("{n} stars"),
+                    };
+                    Item::new(label, format!("rating:{n}"))
+                })
+                .collect(),
             Some(Modal::QuickMenu) => self.quick_menu_rows(m),
             Some(Modal::OutputPicker) => {
                 let mut rows = vec![Item::new("Headphone Jack", "output:wired").with_secondary(
@@ -615,6 +640,7 @@ impl Ui {
                 "Turn the wheel, then Select · Back cancels.",
             ),
             Some(Modal::Confirm(action)) => confirm_copy(action),
+            Some(Modal::Rating(_)) => ("Rating", "Select saves, Back cancels."),
             Some(Modal::PlaylistPicker) => ("Add to Playlist", "Songs are added at the end."),
             Some(Modal::ContextMenu) => {
                 let key = m.navigation.context_key.as_deref();

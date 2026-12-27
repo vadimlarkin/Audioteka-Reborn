@@ -2,6 +2,7 @@
 
 mod accent;
 pub mod art;
+mod artist_art;
 mod boot;
 mod buttons_page;
 mod canvas;
@@ -79,6 +80,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub use artist_art::is_artist_art_key;
 pub use boot::{
     black_frame, boot_failure_screen, boot_label_frame, boot_mark_frame, boot_screen,
     boot_transition, closing_label, failure_line_y, shutdown_frame, shutdown_plan, with_overlay,
@@ -571,6 +573,10 @@ pub struct Ui {
     /// (Y2Reborn #289), where a cover still loading keeps the calm placeholder.
     covers_missing: HashSet<u64>,
     wanted: RefCell<Vec<(u64, usize)>>,
+    /// A scan can change only a portrait; its row needs a new renderer key even
+    /// when the library tracks stay the same.
+    artist_art_generation: u64,
+    wanted_artists: RefCell<Vec<(u64, String)>>,
     /// Station logos the last frame wanted: thumbnail key and logo address.
     wanted_logos: RefCell<Vec<(u64, String)>>,
     counts: RefCell<CountsCache>,

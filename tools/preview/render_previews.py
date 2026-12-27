@@ -199,7 +199,10 @@ class Rasterizer:
             layer.putalpha(ImageChops.multiply(layer.getchannel("A"), Image.new("L", (w, h), tint[3])))
         elif isinstance(tex, dict) and "Thumb" in tex:
             cover = self.cover_for(tex["Thumb"], w, rounded=not self.square_covers)
-            layer = cropped(cover, quad).resize((w, h))
+            if quad.get("src") == [0, 0, 0, 1]:
+                layer = cover.resize((8, 8), Image.Resampling.BOX).crop((0, 1, 8, 7)).resize((w, h), Image.Resampling.BILINEAR)
+            else:
+                layer = cropped(cover, quad).resize((w, h))
             layer.putalpha(ImageChops.multiply(layer.getchannel("A"), Image.new("L", (w, h), tint[3])))
         elif tex == "Skin":
             if quad["src"][2] == 0 or quad["src"][3] == 0:

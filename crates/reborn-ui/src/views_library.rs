@@ -320,7 +320,7 @@ fn song_list(c: &mut Canvas, ui: &Ui, m: &AppModel, tracks: &[Track], interactiv
             c.icon(icon, 39., y + 26., 24., accent);
         } else if artists {
             // Artists are round.
-            cover(c, ui, art_track, 20., y + 7., 38.);
+            components::artist_or_cover(c, ui, &row.key, art_track, (20., y + 7., 38., 4.18));
             components::round_cover(c, 20., y + 7., 38., selected);
         } else {
             cover(c, ui, art_track.or(queue_art), 20., y + 7., 38.);

@@ -128,6 +128,11 @@ impl Ui {
                 .lyrics_menu(m, &key)
                 .unwrap_or_else(|| self.context_action(m, tracks, &key)),
             Some(Modal::PlaylistPicker) => self.picker_action(m, tracks, &key),
+            Some(Modal::Rating(path)) => {
+                let rating = m.navigation.modal_focus as u8;
+                Self::close_modal(m);
+                Effect::SetRating(path, rating)
+            }
             Some(Modal::QuickMenu) => self.quick_menu_action(m, &key),
             None => Effect::None,
         }
@@ -310,6 +315,19 @@ impl Ui {
                 Self::close_modal(m);
                 if let Some(t) = track_index {
                     self.open_picker(m, vec![t]);
+                }
+                return Effect::None;
+            }
+            "rate_song" => {
+                let target = if m.screen == Screen::NowPlaying {
+                    m.current()
+                } else {
+                    track_index.and_then(|i| tracks.get(i))
+                };
+                if let Some(track) = target {
+                    let rating = m.play_stats.rating(&track.path);
+                    Self::open_modal(m, Modal::Rating(track.path.clone()));
+                    m.navigation.modal_focus = rating.into();
                 }
                 return Effect::None;
             }

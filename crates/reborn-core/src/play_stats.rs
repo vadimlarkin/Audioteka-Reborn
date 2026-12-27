@@ -28,6 +28,10 @@ pub struct PlayStats {
     seq: u64,
     /// By the song's path.
     songs: HashMap<String, Stat>,
+    #[serde(default)]
+    ratings: HashMap<String, u8>,
+    #[serde(default)]
+    local_plays: HashMap<String, u32>,
     /// Changes with every counted play (the lists are built again).
     #[serde(skip)]
     generation: u64,
@@ -38,7 +42,95 @@ pub fn counts(track: &Track) -> bool {
     track.is_music() && !track.is_radio() && track.duration_ms >= MIN_TRACK_MS
 }
 
+#[derive(Deserialize)]
+struct Change {
+    expected: u8,
+    rating: u8,
+    count: u32,
+    ack: u32,
+}
+
 impl PlayStats {
+    pub fn rating(&self, path: &Path) -> u8 {
+        self.ratings
+            .get(path.to_string_lossy().as_ref())
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn set_rating(&mut self, path: &Path, rating: u8) {
+        let key = path.to_string_lossy().into_owned();
+        if rating == 0 {
+            self.ratings.remove(&key);
+        } else if rating <= 5 {
+            self.ratings.insert(key, rating);
+        }
+    }
+
+    /// Only local increments travel upstream. Existing pre-sync counts are local.
+    pub fn listen(&mut self, track: &Track) {
+        if counts(track)
+            && track
+                .path
+                .starts_with(Path::new("/media/sd/Audioteka/iPod"))
+        {
+            let previous = self.plays(track);
+            let count = self
+                .local_plays
+                .entry(track.path.to_string_lossy().into_owned())
+                .or_insert(previous);
+            *count = count.saturating_add(1);
+        }
+        self.record(track);
+    }
+
+    /// The player owns play-stats.json. A reply is applied once, including after a restart.
+    pub fn import_sync(&mut self, file: &Path) -> std::io::Result<()> {
+        let inbox = file.with_file_name("audioteka-inbox.json");
+        let bytes = match std::fs::read(&inbox) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let changes: HashMap<String, Change> = serde_json::from_slice(&bytes)?;
+        let mut next = self.clone();
+        let root = Path::new("/media/sd/Audioteka/iPod");
+
+        for (key, change) in &changes {
+            let path = Path::new(key);
+            if !path.starts_with(root)
+                || path
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir)
+                || change.rating > 5
+                || change.ack > change.count
+            {
+                return Err(std::io::Error::other("invalid music sync reply"));
+            }
+            if self.rating(path) == change.expected {
+                next.set_rating(path, change.rating);
+            }
+            let local = *next
+                .local_plays
+                .entry(key.clone())
+                .or_insert_with(|| self.songs.get(key).map_or(0, |s| s.plays));
+            if change.ack > local {
+                return Err(std::io::Error::other("counter changed during sync"));
+            }
+            if change.count != 0 {
+                let stat = next.songs.entry(key.clone()).or_default();
+                stat.plays = stat
+                    .plays
+                    .max(change.count.saturating_add(local - change.ack));
+            }
+        }
+        next.trim();
+        next.generation = next.generation.wrapping_add(1);
+        next.save(file)?;
+        *self = next;
+        std::fs::remove_file(inbox)
+    }
+
     /// The record at `path`; none (or an unreadable one) starts empty.
     pub fn load(path: &Path) -> Self {
         std::fs::read(path)
@@ -66,11 +158,26 @@ impl PlayStats {
             .or_default();
         stat.plays = stat.plays.saturating_add(1);
         stat.last = self.seq;
+        self.trim();
+    }
+    fn trim(&mut self) {
         if self.songs.len() > KEEP {
             let mut lasts: Vec<u64> = self.songs.values().map(|s| s.last).collect();
             lasts.sort_unstable();
             let cut = lasts[self.songs.len() - KEEP];
             self.songs.retain(|_, s| s.last >= cut);
+            if self.songs.len() > KEEP {
+                let mut remote: Vec<_> = self
+                    .songs
+                    .iter()
+                    .filter(|(_, s)| s.last == 0)
+                    .map(|(key, s)| (s.plays, key.clone()))
+                    .collect();
+                remote.sort_unstable();
+                for (_, key) in remote.into_iter().take(self.songs.len() - KEEP) {
+                    self.songs.remove(&key);
+                }
+            }
         }
     }
     /// How often `track` was played.
@@ -97,6 +204,7 @@ impl PlayStats {
             .enumerate()
             .filter(|(_, t)| counts(t))
             .filter_map(|(i, t)| Some((i, rank(self.stat(t)?))))
+            .filter(|(_, key)| *key != (0, 0))
             .collect();
         found.sort_by_key(|a| std::cmp::Reverse(a.1));
         found.into_iter().take(LIST_LEN).map(|(i, _)| i).collect()

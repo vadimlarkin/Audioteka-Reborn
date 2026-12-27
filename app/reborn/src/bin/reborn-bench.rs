@@ -8,8 +8,7 @@ use serde_json::json;
 use std::{fs, path::PathBuf, time::Instant};
 #[global_allocator]
 static ALLOCATOR: allocations::Counting = allocations::Counting;
-#[path = "../artwork.rs"]
-mod artwork;
+use reborn::artwork;
 
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();

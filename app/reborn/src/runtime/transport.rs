@@ -606,8 +606,7 @@ impl Runtime {
         self.dirty.mark_both();
         self.model.settings.active_eq() != before
     }
-    /// The jack changed (#28). As stock: headphones in move a playing
-    /// speaker to them; headphones out pause what played in them.
+    /// A physical insertion takes priority over an automatic Bluetooth route.
     pub(crate) fn jack_changed(&mut self, plugged: bool) -> Result<(), String> {
         let before = self.headphones.replace(plugged);
         if before == Some(plugged) {
@@ -630,8 +629,16 @@ impl Runtime {
             None,
             json!({"plugged":plugged,"playing":active,"speaker_active":self.model.speaker_active}),
         );
+        if plugged && wired {
+            self.lost_peer = None;
+            if !active && self.model.speaker_active {
+                self.release_hold();
+                self.model.speaker_active = false;
+            }
+            self.cap_wired_volume();
+        }
         match jack_move(wired, active, plugged, before, self.model.speaker_active) {
-            JackMove::ToHeadphones => self.load()?,
+            JackMove::ToHeadphones => self.switch(AudioOutput::Wired)?,
             JackMove::Pause => {
                 self.pause();
                 // #62: say why the music stopped, as a lost Bluetooth peer does.
@@ -668,14 +675,17 @@ impl Runtime {
             matches!(out, AudioOutput::Wired) && !matches!(self.model.output, AudioOutput::Wired);
         self.model.output = out;
         if to_jack {
+            // Restore wired volume before opening the DAC. Absolute Bluetooth
+            // volume uses full-scale software gain on the previous sink.
+            self.sync_bt_volume();
             self.cap_wired_volume();
         }
         let eq_moved = self.follow_output_eq();
         self.dirty.mark_both();
         if active || waited {
             self.load()?
-        } else if eq_moved {
-            // Paused: the next Play opens with the new output's equalizer, as `reload_dsp` does.
+        } else if to_jack || eq_moved {
+            // A paused Bluetooth stream must not resume in place on the old sink.
             self.release_hold();
         }
         self.log.emit(

@@ -4,6 +4,10 @@ use crate::*;
 impl Runtime {
     /// `Effect::ScanLibrary`.
     pub(crate) fn on_scan_library(&mut self) -> Result<(), String> {
+        self.model
+            .play_stats
+            .import_sync(&self.root.join(scrobbling::PLAY_STATS))
+            .map_err(|e| e.to_string())?;
         if self.model.library.scanning {
             return Ok(());
         }

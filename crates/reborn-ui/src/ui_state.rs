@@ -728,6 +728,33 @@ impl Ui {
     /// looked for again, as the thumbnail worker forgets its failures then (Y2Reborn #289).
     pub fn forget_missing_covers(&mut self) {
         self.covers_missing.clear();
+        self.refresh_artist_covers();
+    }
+
+    /// Recheck artist portraits after a scan, including artwork-only changes.
+    pub fn refresh_artist_covers(&mut self) {
+        self.artist_art_generation = self.artist_art_generation.wrapping_add(1);
+        self.covers_missing.retain(|key| !is_artist_art_key(*key));
+        self.wanted_artists.get_mut().clear();
+    }
+
+    pub(crate) fn artist_thumb(&self, name: &str) -> u64 {
+        artist_art::artist_key(name, self.artist_art_generation)
+    }
+
+    pub(crate) fn want_artist(&self, key: u64, name: &str) {
+        if self.covers_missing.contains(&key) {
+            return;
+        }
+        let mut wanted = self.wanted_artists.borrow_mut();
+        if wanted.len() < 64 && !wanted.iter().any(|(k, _)| *k == key) {
+            wanted.push((key, name.to_owned()));
+        }
+    }
+
+    /// Artist portraits the last frame could not show yet, by exact row name.
+    pub fn take_wanted_artists(&self) -> Vec<(u64, String)> {
+        std::mem::take(&mut self.wanted_artists.borrow_mut())
     }
 
     /// The skin's picture for a cover that is missing, not loading (`images.no_cover`, Y2Reborn

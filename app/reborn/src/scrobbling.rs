@@ -224,7 +224,7 @@ impl Runtime {
         let Some(track) = self.model.current().cloned() else {
             return;
         };
-        self.model.play_stats.record(&track);
+        self.model.play_stats.listen(&track);
         if let Err(e) = self.model.play_stats.save(&self.root.join(PLAY_STATS)) {
             self.log.emit(
                 Level::Warn,

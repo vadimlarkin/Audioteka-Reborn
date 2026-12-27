@@ -5,8 +5,7 @@
 use crate::{
     canvas::{Canvas, Icon, Moving},
     catalog::SearchKind,
-    components::{self, cover},
-    keyboard,
+    components, keyboard,
     screens::{is_current, row_track},
     text::{self, Face},
     theme::{color, HEIGHT, WIDTH},
@@ -218,7 +217,7 @@ pub fn page(c: &mut Canvas, ui: &Ui, m: &AppModel, tracks: &[Track], interactive
                 if favorites {
                     components::icon_tile(c, 20., y + 7., 38., 9., 0xFF5A7AFF, Icon::HeartOn, 20.);
                 } else {
-                    cover(c, ui, art, 20., y + 7., 38.);
+                    components::artist_or_cover(c, ui, &row.key, art, (20., y + 7., 38., 4.18));
                 }
                 if row.key.starts_with("artist:") {
                     components::round_cover(c, 20., y + 7., 38., selected);

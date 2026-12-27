@@ -1524,6 +1524,7 @@ fn system_menu(ui: &Ui, m: &AppModel) -> Page {
             .with_kind(RowKind::Chevron),
         );
     }
+    rows.push(row("Sync Now", "sync_now", &m.sync_status));
     rows.push(row("Reset & Maintenance", "maintenance", "").with_kind(RowKind::Chevron));
     rows.push(
         row("About", "about", short_version(reborn_core::VERSION)).with_kind(RowKind::Chevron),

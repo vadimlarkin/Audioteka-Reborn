@@ -271,6 +271,9 @@ pub(crate) fn run() -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     let background = background::Gate::new(&model.settings.music_directory, &model.sources);
     let mut rt = Runtime {
+        sync_reply: None,
+        sync_poll: None,
+        sync_background: false,
         queued_platform: None,
         update_idle_since: None,
         zone_lookup_again: false,
@@ -955,23 +958,41 @@ impl MainLoop {
                 }
             }
             let wanted = rt.ui.take_wanted_thumbs();
+            let artists = rt.ui.take_wanted_artists();
             if !rt.model.screen_off && !rt.sleep_prepared && rt.graphics.is_some() {
                 let tracks = &rt.model.library.tracks;
-                let jobs = wanted
+                let cache = rt.root.join("cache");
+                // Portraits have their own keys; keep the track cover jobs as fallback.
+                let mut jobs: Vec<_> = artists
                     .into_iter()
                     .filter(|(key, _)| {
                         rt.graphics
                             .as_ref()
                             .is_some_and(|g| !g.thumb_resident(*key))
                     })
-                    .filter_map(|(key, index)| {
-                        let track = tracks.get(index)?;
-                        Some(track_art::job(&rt.model, track, key, rt.root.join("cache")))
+                    .map(|(key, name)| artwork::Job {
+                        thumb: key,
+                        art: artwork::Art::Artist(artwork::Artist::new(
+                            name,
+                            &rt.model.settings.music_directory,
+                        )),
+                        cache: cache.clone(),
                     })
-                    .collect::<Vec<_>>();
-                let mut jobs = jobs;
+                    .collect();
+                jobs.extend(
+                    wanted
+                        .into_iter()
+                        .filter(|(key, _)| {
+                            rt.graphics
+                                .as_ref()
+                                .is_some_and(|g| !g.thumb_resident(*key))
+                        })
+                        .filter_map(|(key, index)| {
+                            let track = tracks.get(index)?;
+                            Some(track_art::job(&rt.model, track, key, rt.root.join("cache")))
+                        }),
+                );
                 // Station logos: decode the ones on disk, download the others.
-                let cache = rt.root.join("cache");
                 if rt.radio_logos.as_mut().is_some_and(|f| f.finished() > 0) {
                     rt.dirty.mark_render();
                 }
@@ -1119,6 +1140,7 @@ impl MainLoop {
     /// The platform snapshot and tasks, and the live update download and report records.
     fn platform(&mut self, rt: &mut Runtime) {
         rt.poll_platform();
+        rt.poll_sync_reply();
         if rt.platform_observed && !self.initial_platform_ready {
             self.initial_platform_ready = true;
             self.log.emit(
@@ -1495,6 +1517,11 @@ impl MainLoop {
     /// The library scanner's results.
     fn scan_results(&mut self, rt: &mut Runtime) {
         if let Ok(result) = rt.scanner.results.try_recv() {
+            // A portrait-only update need not change a single library track.
+            rt.ui.refresh_artist_covers();
+            if let Some(worker) = &mut rt.thumbs {
+                worker.forget_artist_failures();
+            }
             // Whichever way this scan ends, the next one starts unasked.
             let asked = std::mem::take(&mut rt.scan_asked);
             // A no-op scan must not rematerialize the resident catalog or
@@ -1720,7 +1747,11 @@ impl MainLoop {
         rt.sync_bt_volume();
         self.auto_output.log_output(&self.log, rt);
         if rt.pending_reconfiguration.is_none() {
-            if let Some(address) = self.auto_output.next(&rt.bt_state, &rt.model.output) {
+            if let Some(address) = self.auto_output.next_for_jack(
+                &rt.bt_state,
+                &rt.model.output,
+                rt.jack_pending.or(rt.headphones),
+            ) {
                 let name = rt
                     .bt_name(&address)
                     .unwrap_or_else(|| "Bluetooth headphones".into());

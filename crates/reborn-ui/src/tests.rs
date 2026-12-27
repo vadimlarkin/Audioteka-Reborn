@@ -2157,6 +2157,7 @@ fn settings_has_eight_places_and_each_setting_has_one_home() {
             "software_update",
             "device_name",
             "date_time",
+            "sync_now",
             "maintenance",
             "about"
         ]
@@ -8005,7 +8006,7 @@ fn now_playing_go_rows(ui: &mut Ui, m: &mut AppModel) -> Vec<(String, String)> {
     let tracks = m.library.tracks.clone();
     let rows = ui.modal_rows_public(m, &tracks);
     ui.model_action(m, Action::Back);
-    assert_eq!(rows.len(), 9, "{rows:?}");
+    assert_eq!(rows.len(), 10, "{rows:?}");
     rows.into_iter()
         .filter(|r| r.label.starts_with("Go to"))
         .map(|r| (r.label, r.key))
@@ -8164,6 +8165,7 @@ fn every_menu_lists_its_shared_actions_in_one_order() {
             "Play Next",
             "Add to Queue",
             "Add to Favorites",
+            "Rating",
             "Add to Playlist…",
             "Go to Album",
             "Go to Artist",
@@ -8202,7 +8204,7 @@ fn every_menu_lists_its_shared_actions_in_one_order() {
     // Now Playing leaves the whole list to Up Next.
     let mut m = app(Screen::NowPlaying);
     let now = menu_labels(&mut ui, &mut m);
-    assert_eq!(now.len(), 9, "{now:?}");
+    assert_eq!(now.len(), 10, "{now:?}");
     assert!(!now.iter().any(|l| l.contains("as Playlist")));
     // An album, a playlist and a playlist's song.
     let mut m = app(Screen::Albums);
@@ -10195,7 +10197,11 @@ fn library_lists_remember_their_row_going_forward_too() {
     Ui::back(&mut m);
     assert_eq!(m.screen, Screen::Home);
     Ui::go(&mut m, Screen::Artists, "");
-    assert_eq!((m.navigation.focus, m.navigation.scroll), (37, 30), "back at the artist left");
+    assert_eq!(
+        (m.navigation.focus, m.navigation.scroll),
+        (37, 30),
+        "back at the artist left"
+    );
     // Home's own button keeps it too.
     m.navigation.focus = 12;
     Ui::home(&mut m);
@@ -10224,11 +10230,128 @@ fn library_lists_remember_their_row_going_forward_too() {
 fn favorites_rows_carry_a_heart() {
     use crate::canvas::Icon;
     use crate::components::favorite_icon;
-    assert_eq!(favorite_icon("fav_toggle", "Add to Favorites"), Some(Icon::Heart));
+    assert_eq!(
+        favorite_icon("fav_toggle", "Add to Favorites"),
+        Some(Icon::Heart)
+    );
     assert_eq!(
         favorite_icon("fav_toggle", "Remove from Favorites"),
         Some(Icon::HeartOn)
     );
-    assert_eq!(favorite_icon("radio_favorite", "Add to Favorites"), Some(Icon::Heart));
+    assert_eq!(
+        favorite_icon("radio_favorite", "Add to Favorites"),
+        Some(Icon::Heart)
+    );
     assert_eq!(favorite_icon("play_next", "Play Next"), None);
+}
+
+#[test]
+fn artist_rows_request_each_collaborator_and_keep_the_album_as_fallback() {
+    use reborn_graphics::Tex;
+    let mut m = app(Screen::Artists);
+    m.library.tracks.truncate(1);
+    let track = &mut m.library.tracks[0];
+    track.artist = "Alice;Bob feat. Би-2".into();
+    track.album_artist = "Collective".into();
+    let album_key = art_key(track);
+    let tracks = m.library.tracks.clone();
+    let mut ui = Ui::default();
+    ui.set_resident_thumbs([album_key]);
+    let fallback = ui.draw(&m, &tracks, false);
+    assert!(fallback.iter().any(|q| q.tex == Tex::Thumb(album_key)));
+    let wanted = ui.take_wanted_artists();
+    let key_for = |name| wanted.iter().find(|(_, n)| n == name).unwrap().0;
+    assert_eq!(wanted.len(), 3);
+    let alice = key_for("Alice");
+    let bob = key_for("Bob");
+    let guest = key_for("Би-2");
+    assert_ne!(alice, bob);
+    assert_ne!(guest, bob);
+    assert!(wanted.iter().all(|(key, _)| is_artist_art_key(*key)));
+    ui.set_resident_thumbs([album_key, alice]);
+    ui.mark_cover_missing(bob);
+    let drawn = ui.draw(&m, &tracks, false);
+    assert!(drawn.iter().any(|q| q.tex == Tex::Thumb(alice)));
+    assert!(drawn.iter().any(|q| q.tex == Tex::Thumb(album_key)));
+    assert!(!ui.take_wanted_artists().iter().any(|(key, _)| *key == bob));
+    ui.refresh_artist_covers();
+    let _ = ui.draw(&m, &tracks, false);
+    let refreshed = ui.take_wanted_artists();
+    assert!(refreshed
+        .iter()
+        .any(|(key, name)| name == "Alice" && *key != alice));
+    assert!(refreshed
+        .iter()
+        .any(|(key, name)| name == "Bob" && *key != bob));
+    m.settings.artists_list = reborn_core::ArtistsList::AlbumArtists;
+    let _ = ui.draw(&m, &tracks, false);
+    let album_artist = ui.take_wanted_artists();
+    assert_eq!(album_artist.len(), 1);
+    assert_eq!(album_artist[0].1, "Collective");
+    m.screen = Screen::Albums;
+    let album = ui.draw(&m, &tracks, false);
+    assert!(album.iter().any(|q| q.tex == Tex::Thumb(album_key)));
+    assert!(ui.take_wanted_artists().is_empty());
+}
+
+#[test]
+fn rating_targets_original_song_and_can_be_cleared() {
+    let mut ui = radios();
+    let mut m = app(Screen::NowPlaying);
+    let path = m.current().unwrap().path.clone();
+    m.play_stats.set_rating(&path, 4);
+    menu_select(&mut ui, &mut m, "rate_song");
+    assert_eq!(m.navigation.modal_focus, 4);
+    m.step(1);
+    m.navigation.modal_focus = 0;
+    assert_eq!(
+        ui.model_action(&mut m, Action::Select),
+        Effect::SetRating(path, 0)
+    );
+    let mut m = app(Screen::Tracks);
+    let tracks = m.library.tracks.clone();
+    m.navigation.focus = ui
+        .rows(&m, &tracks)
+        .iter()
+        .position(|r| r.key == "track:0")
+        .unwrap();
+    menu_select(&mut ui, &mut m, "rate_song");
+    m.navigation.modal_focus = 5;
+    assert!(matches!(
+        ui.model_action(&mut m, Action::Select),
+        Effect::SetRating(_, 5)
+    ));
+}
+
+#[test]
+fn rating_wheel_clamps_and_back_discards() {
+    let mut ui = radios();
+    let mut m = app(Screen::NowPlaying);
+    m.settings.wrap_around = WrapAround::Everywhere;
+    let path = m.current().unwrap().path.clone();
+    m.play_stats.set_rating(&path, 3);
+    menu_select(&mut ui, &mut m, "rate_song");
+    for expect in [4, 5, 5] {
+        ui.model_action(&mut m, Action::WheelClockwise(4));
+        assert_eq!(m.navigation.modal_focus, expect);
+    }
+    for expect in [4, 3, 2, 1, 0, 0] {
+        ui.model_action(&mut m, Action::WheelCounterClockwise(4));
+        assert_eq!(m.navigation.modal_focus, expect);
+    }
+    assert_eq!(ui.model_action(&mut m, Action::Back), Effect::None);
+    assert!(m.navigation.modal.is_none());
+    assert_eq!(m.play_stats.rating(&path), 3);
+}
+
+#[test]
+fn sync_now_requests_the_existing_client() {
+    let mut ui = radios();
+    let mut m = app(Screen::Update);
+    assert_eq!(select_key(&mut ui, &mut m, "sync_now"), Effect::SyncNow);
+    m.sync_status = "Syncing…".into();
+    assert!(ui
+        .rows(&m, &m.library.tracks)
+        .iter()
+        .any(|r| r.key == "sync_now" && r.secondary == "Syncing…"));
 }

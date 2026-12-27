@@ -5,6 +5,9 @@ use reborn_graphics::{ART_SIZE, THUMB_SIZE};
 use reborn_media::{external_artwork, folder_artwork_candidates, Cancel, MediaFile};
 use reborn_observability::isolated;
 use reborn_platform::storage::{pin_track, PinnedTrack};
+#[path = "artist_art.rs"]
+mod artist_art;
+pub use artist_art::Artist;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
@@ -104,9 +107,10 @@ impl Key {
         .then(|| Arc::new(pin))
     }
 }
-/// What supplies a picture: a track's cover or a downloaded station logo.
+/// What supplies a picture: a track cover, an artist portrait or a station logo.
 pub enum Art {
     Track(Key),
+    Artist(Artist),
     // The benchmark build shares this file and decodes covers only.
     #[allow(dead_code)]
     Logo(PathBuf),
@@ -121,6 +125,7 @@ impl Art {
     fn load(&self, side: usize, cancel: &Cancel) -> Option<Vec<u8>> {
         match self {
             Self::Track(key) => key.load_cover(side, cancel),
+            Self::Artist(artist) => artist.pin()?.load(side, cancel),
             Self::Logo(path) => {
                 let _cpu_hint = reborn_platform::workload::CpuWorkloadLease::acquire_workload_hint(
                     reborn_platform::workload::Class::ArtworkDecode,
@@ -135,13 +140,15 @@ impl Art {
     fn folder_revision(&self) -> u64 {
         match self {
             Self::Track(key) => key.folder_revision(),
-            Self::Logo(_) => 0,
+            Self::Artist(_) | Self::Logo(_) => 0,
         }
     }
     /// Size and modification time of the source, part of a cache file's name.
     fn revision(&self) -> (u64, i64) {
         match self {
             Self::Track(key) => key.revision(),
+            // Portraits use the pinned file's own cache key in the worker.
+            Self::Artist(_) => (0, 0),
             Self::Logo(path) => std::fs::metadata(path)
                 .map(|m| {
                     (
@@ -287,6 +294,10 @@ impl Worker {
     #[allow(dead_code)]
     pub fn forget_failures(&mut self) {
         self.failed.clear();
+    }
+    pub fn forget_artist_failures(&mut self) {
+        self.failed
+            .retain(|key| !reborn_ui::is_artist_art_key(*key));
     }
     /// Drop queued work; true once nothing is being decoded.
     pub fn quiesce(&mut self) -> bool {
@@ -492,32 +503,45 @@ fn run(shared: &(Mutex<Shared>, Condvar), tx: &Sender<Reply>) {
             }
             continue;
         }
-        let path = cache_path(&job);
-        let hit = std::fs::read(&path)
-            .ok()
+        let portrait = match &job.art {
+            Art::Artist(artist) => artist.pin(),
+            _ => None,
+        };
+        let path = match &job.art {
+            Art::Artist(_) => portrait.as_ref().and_then(|p| p.cache_path(&job.cache)),
+            _ => Some(cache_path(&job)),
+        };
+        let hit = path
+            .as_ref()
+            .and_then(|path| std::fs::read(path).ok())
             .filter(|bytes| bytes.len() == CACHED_BYTES);
         let (rgba, cache_hit) = match hit {
             Some(bytes) => {
-                touch(&path);
+                if let Some(path) = &path {
+                    touch(path);
+                }
                 (reborn_ui::art::thumbnail(&decode_420(&bytes)), true)
             }
             None => {
                 let cancel = Cancel::new().ok();
                 // A bug on one odd picture costs its cover, not the player.
                 let cover = cancel.and_then(|cancel| {
-                    isolated(|| job.art.load(THUMB_SIZE, &cancel))
-                        .ok()
-                        .flatten()
+                    isolated(|| match &job.art {
+                        Art::Artist(_) => portrait.as_ref()?.load(THUMB_SIZE, &cancel),
+                        _ => job.art.load(THUMB_SIZE, &cancel),
+                    })
+                    .ok()
+                    .flatten()
                 });
                 let rgba = cover.as_deref().and_then(reborn_ui::art::thumbnail);
-                if let (Some(cover), Some(_)) = (&cover, &rgba) {
+                if let (Some(cover), Some(_), Some(path)) = (&cover, &rgba, &path) {
                     if cached >= CACHE_LIMIT {
                         cached -= evict(&job.cache, CACHE_EVICT).min(cached);
                     }
                     if cached < CACHE_LIMIT {
                         let temp = path.with_extension("tmp");
                         if std::fs::write(&temp, encode_420(cover)).is_ok()
-                            && std::fs::rename(&temp, &path).is_ok()
+                            && std::fs::rename(&temp, path).is_ok()
                         {
                             cached += 1;
                         } else {
@@ -528,6 +552,13 @@ fn run(shared: &(Mutex<Shared>, Condvar), tx: &Sender<Reply>) {
                 (rgba, false)
             }
         };
+        // An atomic replacement during a lookup must not publish the old portrait.
+        let rgba = if portrait.as_ref().is_some_and(|p| !p.is_current()) {
+            None
+        } else {
+            rgba
+        };
+        drop(portrait);
         if let Ok(mut guard) = lock.lock() {
             guard.current = None;
             *guard.unread.entry((job.thumb, false)).or_insert(0) += 1;
@@ -837,6 +868,58 @@ mod tests {
         let back = reply(&mut worker, job(&root, &track, 7));
         assert!(!back.cache_hit, "a folder cover added again");
         assert_eq!(back.rgba, folder.rgba);
+        drop(worker);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn artist_portrait_has_its_own_cache_and_rechecks_replaced_jpeg() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("reborn-artist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("cache")).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fixtures");
+        std::fs::copy(fixtures.join("tone.flac"), root.join("song.flac")).unwrap();
+        std::fs::write(root.join("cover.png"), RED).unwrap();
+        let track = fixture_track(&root, "song.flac", 1, false);
+        let artist_path = root
+            .join("Audioteka/iPod/Artists")
+            .join("3bc51062973c458d5a6f2d8d64a023246354ad7e064b1e4e009ec8a0699a3043");
+        std::fs::create_dir_all(&artist_path).unwrap();
+        let portrait = artist_path.join("cover.jpg");
+        let artist_job = || Job {
+            thumb: 10,
+            art: Art::Artist(Artist::new("Alice".into(), &root)),
+            cache: root.join("cache"),
+        };
+        let mut worker = Worker::spawn().unwrap();
+        let album = reply(&mut worker, job(&root, &track, 11));
+        assert!(album.rgba.is_some());
+        assert!(reply(&mut worker, artist_job()).rgba.is_none());
+        std::fs::copy(fixtures.join("artwork-external.jpg"), &portrait).unwrap();
+        let first = reply(&mut worker, artist_job());
+        assert_eq!(
+            first.rgba,
+            reborn_ui::art::thumbnail(&external_artwork(&portrait, THUMB_SIZE as u32).unwrap(),)
+        );
+        assert_ne!(first.rgba, album.rgba);
+        assert!(!first.cache_hit);
+        assert!(reply(&mut worker, artist_job()).cache_hit);
+        assert!(reply(&mut worker, job(&root, &track, 11)).cache_hit);
+        let temp = portrait.with_extension("tmp");
+        // A bad JPEG is never a cache hit on the previous valid revision.
+        std::fs::write(&temp, [0xff, 0xd8, 0xff, 0]).unwrap();
+        std::fs::rename(&temp, &portrait).unwrap();
+        let bad = reply(&mut worker, artist_job());
+        assert!(!bad.cache_hit && bad.rgba.is_none());
+        std::fs::copy(fixtures.join("artwork-external.jpg"), &temp).unwrap();
+        std::fs::rename(&temp, &portrait).unwrap();
+        assert!(!reply(&mut worker, artist_job()).cache_hit);
+        assert!(reply(&mut worker, artist_job()).cache_hit);
+        std::fs::remove_file(&portrait).unwrap();
+        symlink(fixtures.join("artwork-external.jpg"), &portrait).unwrap();
+        assert!(reply(&mut worker, artist_job()).rgba.is_none());
+        assert!(reply(&mut worker, job(&root, &track, 11)).cache_hit);
         drop(worker);
         std::fs::remove_dir_all(root).unwrap();
     }

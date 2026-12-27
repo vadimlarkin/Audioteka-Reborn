@@ -106,3 +106,19 @@ fn wheel_steps_click_when_on_and_the_music_is_not_playing() {
     let press = NormalizedInput::Press(PhysicalControl::Select);
     assert!(!wheel_clicks(true, press, WheelClick::On, false));
 }
+
+#[test]
+fn inserting_wired_headphones_overrides_bluetooth_even_while_paused() {
+    for active in [false, true] {
+        for before in [None, Some(false)] {
+            assert_eq!(
+                jack_move(false, active, true, before, false),
+                JackMove::ToHeadphones
+            );
+            assert_eq!(
+                jack_move(true, active, true, before, false),
+                JackMove::Nothing
+            );
+        }
+    }
+}

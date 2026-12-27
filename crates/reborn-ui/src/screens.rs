@@ -27,6 +27,17 @@ pub fn visible_rows_for(screen: Screen) -> usize {
 }
 
 pub fn draw(ui: &Ui, m: &AppModel, tracks: &[Track], has_art: bool) -> Vec<Quad> {
+    if let Some(Modal::Rating(path)) = &m.navigation.modal {
+        if !m.screen_off
+            && !ui.update_run
+            && ui.pairing.is_none()
+            && ui.alert.is_none()
+            && ui.keyboard.is_none()
+            && m.platform.busy.is_none()
+        {
+            return rating::frame(ui, m, tracks, path);
+        }
+    }
     if let Some(skin) = ui.skin.as_deref() {
         return skinned(ui, skin, m, tracks, has_art);
     }
@@ -505,10 +516,7 @@ fn skinned_overlays(
             }
             None => {
                 let at = c.draw.len();
-                let rows: Vec<SheetRow> = rows
-                    .iter()
-                    .map(SheetRow::from_item)
-                    .collect();
+                let rows: Vec<SheetRow> = rows.iter().map(SheetRow::from_item).collect();
                 if *dialog {
                     components::dialog(c, title, body, &rows, *focus, *danger);
                 } else {
@@ -654,10 +662,7 @@ fn modal(c: &mut Canvas, ui: &Ui, m: &AppModel, tracks: &[Track]) {
     let (title, body) = ui.modal_copy(m);
     let rows = ui.modal_rows_public(m, tracks);
     let focus = m.navigation.modal_focus.min(rows.len().saturating_sub(1));
-    let sheet: Vec<SheetRow> = rows
-        .iter()
-        .map(SheetRow::from_item)
-        .collect();
+    let sheet: Vec<SheetRow> = rows.iter().map(SheetRow::from_item).collect();
     match &m.navigation.modal {
         Some(Modal::Confirm(action)) => {
             let danger = crate::confirm_is_danger(*action);
@@ -914,3 +919,6 @@ pub(crate) fn is_current(m: &AppModel, t: &Track) -> bool {
     m.current()
         .is_some_and(|c| c.id == t.id && c.source_id == t.source_id)
 }
+
+#[path = "rating.rs"]
+mod rating;
