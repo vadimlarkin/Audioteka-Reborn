@@ -152,6 +152,19 @@ impl Runtime {
                 self.checkpoint();
             }
             Effect::Playlist(request) => self.playlist(*request)?,
+            Effect::SyncNow => self.request_sync(),
+            Effect::SetRating(path, rating) => {
+                let mut next = self.model.play_stats.clone();
+                next.set_rating(&path, rating);
+                next.save(&self.root.join(scrobbling::PLAY_STATS))
+                    .map_err(|e| e.to_string())?;
+                self.model.play_stats = next;
+                self.ui.flash(if rating == 0 {
+                    "Rating cleared"
+                } else {
+                    "Rating saved"
+                });
+            }
             Effect::SetCodecPreference(preference) => self.on_set_codec_preference(preference)?,
             Effect::WifiDisconnect => self
                 .wifi

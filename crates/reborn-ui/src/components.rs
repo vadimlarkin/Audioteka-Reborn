@@ -464,6 +464,29 @@ pub fn cover_rounded(
     }
 }
 
+/// An artist row prefers its portrait. While that is loading, or if it is
+/// missing, the usual track cover remains visible.
+pub(crate) fn artist_or_cover(
+    c: &mut Canvas,
+    ui: &Ui,
+    row_key: &str,
+    track: Option<(usize, &Track)>,
+    (x, y, size, radius): (f32, f32, f32, f32),
+) {
+    if let Some(name) = crate::artist_art::row_name(row_key) {
+        let key = ui.artist_thumb(name);
+        if ui.thumb_resident(key) {
+            c.draw.push(reborn_graphics::Quad {
+                tex: reborn_graphics::Tex::Thumb(key),
+                ..reborn_graphics::Quad::rect(x, y, size, size, color::TEXT)
+            });
+            return;
+        }
+        ui.want_artist(key, name);
+    }
+    cover_rounded(c, ui, track, x, y, size, radius);
+}
+
 /// A skin's picture (`images.no_cover`, `images.play_all`…) in a cover's square.
 pub fn skin_picture(c: &mut Canvas, src: [u16; 4], x: f32, y: f32, size: f32) {
     c.draw.push(reborn_graphics::Quad::masked(

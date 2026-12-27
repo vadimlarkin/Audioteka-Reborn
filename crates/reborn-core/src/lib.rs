@@ -733,6 +733,7 @@ pub enum Modal {
     Confirm(ConfirmAction),
     /// "Add to Playlist": the playlists, the last used first, and New.
     PlaylistPicker,
+    Rating(std::path::PathBuf),
     /// Held Power: brightness, the radios, the sleep timer, Restart and Power Off (Y2Linux #85).
     QuickMenu,
 }
@@ -1531,6 +1532,8 @@ pub struct QueueOrigin {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppModel {
+    #[serde(skip)]
+    pub sync_status: String,
     pub playback: PlaybackState,
     #[serde(with = "queue::stored")]
     pub queue: Vec<Track>,
@@ -1613,6 +1616,8 @@ pub enum Effect {
     StopPlayback,
     Radio(RadioRequest),
     Playlist(Box<PlaylistRequest>),
+    SyncNow,
+    SetRating(std::path::PathBuf, u8),
     LastFm(LastFmRequest),
     SetScrobbleLog(bool),
     /// Settings → System → Software Update → Update Notifications (Y2Reborn #97).

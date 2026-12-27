@@ -93,6 +93,12 @@ pub const FONT_PAGE_WIDTH: usize = 1024;
 pub const ART_SIZE: usize = 180;
 /// Edge of a library thumbnail: the largest list cover (128 px) is never enlarged.
 pub const THUMB_SIZE: usize = 128;
+/// A zero-width sentinel selects the 8x8 filtered backdrop instead of a crop.
+pub const BACKDROP: [u16; 4] = [0, 0, 0, 1];
+pub fn backdrop_source() -> [f32; 4] {
+    let [x, y, e] = level_at(THUMB_SIZE, 4).map(|v| v as f32);
+    [x, y + 1., e, e - 2.]
+}
 pub const THUMB_CELL_W: usize = level_cell(THUMB_SIZE).0;
 pub const THUMB_CELL_H: usize = level_cell(THUMB_SIZE).1;
 pub const THUMB_ATLAS_W: usize = 2048;
@@ -124,6 +130,8 @@ const fn level_at(n: usize, i: usize) -> [usize; 3] {
     match i {
         0 => [1, 1, n],
         1 => [n + 3, 1, n / 2],
+        3 => [n + 5 + n / 4, n / 2 + 3, n / 8],
+        4 => [n + 5 + n / 4, n / 2 + 5 + n / 8, n / 16],
         _ => [n + 3, n / 2 + 3, n / 4],
     }
 }
@@ -147,7 +155,9 @@ pub fn level_block(rgba: &[u8], n: usize) -> Option<Vec<u8>> {
     let (w, h) = level_cell(n);
     let mut block = vec![0u8; w * h * 4];
     let mut level = rgba.to_vec();
-    for i in 0..3 {
+    // Two more box-filtered levels fit in the unused corner of a thumbnail cell.
+    let levels = if n == THUMB_SIZE { 5 } else { 3 };
+    for i in 0..levels {
         let [x0, y0, e] = level_at(n, i);
         if i > 0 {
             let src = level;
@@ -304,5 +314,21 @@ mod tests {
         };
         assert_eq!(drawn_edge(&q), 120.);
         assert_eq!(drawn_edge(&Quad::rect(0., 0., 40., 38., 0)), 40.);
+    }
+}
+
+#[cfg(test)]
+mod backdrop_tests {
+    use super::*;
+    #[test]
+    fn backdrop_is_box_filtered_in_unused_atlas_space() {
+        let n = THUMB_SIZE;
+        let pixels: Vec<_> = (0..n * n)
+            .flat_map(|i| [if i % 2 == 0 { 255 } else { 0 }, 100, 40, 255])
+            .collect();
+        let data = level_block(&pixels, n).unwrap();
+        let [x, y, _, _] = backdrop_source();
+        let offset = (y as usize * THUMB_CELL_W + x as usize) * 4;
+        assert_eq!(&data[offset..offset + 4], &[128, 100, 40, 255]);
     }
 }

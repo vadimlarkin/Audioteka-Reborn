@@ -232,11 +232,12 @@ impl Scene<'_> {
     }
 
     /// The highlighted row's cover (`source: "focused"`), when the row has one.
-    fn focused_cover(&self) -> Option<(usize, &Track)> {
+    fn focused_cover(&self) -> Option<(usize, &Track, String)> {
         let (items, _, focus, _) = self.window(ListSource::Rows, 1);
         focus?;
-        let i = items.first()?.art?;
-        self.tracks.get(i).map(|t| (i, t))
+        let item = items.first()?;
+        let i = item.art?;
+        self.tracks.get(i).map(|t| (i, t, item.key.clone()))
     }
 
     fn empty_copy(&self) -> (&'static str, &'static str, Option<&'static str>) {
@@ -1012,7 +1013,9 @@ impl Marquees {
             .texts
             .values()
             .filter(|(_, seen, _)| now - *seen < 0.5)
-            .fold((0f32, 0f32), |(s, l), (since, _, t)| (s.max(*since), l.max(*t)));
+            .fold((0f32, 0f32), |(s, l), (since, _, t)| {
+                (s.max(*since), l.max(*t))
+            });
         let round = MARQUEE_REST + longest / MARQUEE_SPEED;
         let phase = (now - start).max(0.) % round;
         ((phase - MARQUEE_REST).max(0.) * MARQUEE_SPEED)
@@ -1380,7 +1383,15 @@ fn element(c: &mut Canvas, s: &Scene, el: &El, ox: f32, oy: f32, row: Option<&Ro
                     }
                 }
                 ArtSource::Focused => {
-                    components::cover_rounded(c, s.ui, focused, b.x, b.y, b.w, radius.min(32.));
+                    if let Some((index, track, key)) = focused {
+                        components::artist_or_cover(
+                            c,
+                            s.ui,
+                            &key,
+                            Some((index, track)),
+                            (b.x, b.y, b.w, radius.min(32.)),
+                        );
+                    }
                     if *radius > 32. {
                         c.round_off_any(b.x, b.y, b.w, *radius, s.skin.bg());
                     }
@@ -1403,7 +1414,13 @@ fn element(c: &mut Canvas, s: &Scene, el: &El, ox: f32, oy: f32, row: Option<&Ro
                         let track = row
                             .and_then(|r| r.item.art)
                             .and_then(|i| s.tracks.get(i).map(|t| (i, t)));
-                        components::cover_rounded(c, s.ui, track, b.x, b.y, b.w, radius.min(32.));
+                        components::artist_or_cover(
+                            c,
+                            s.ui,
+                            row.map_or("", |r| r.item.key.as_str()),
+                            track,
+                            (b.x, b.y, b.w, radius.min(32.)),
+                        );
                         if *radius > 32. {
                             c.round_off_any(b.x, b.y, b.w, *radius, s.skin.bg());
                         }

@@ -81,7 +81,8 @@ impl Worker {
                     let window = on_card(&job)
                         && reborn_platform::client::sd_write_window(true).is_ok();
                     // A bug on one odd file costs that job, not the player.
-                    let reply = isolated(|| run(job)).unwrap_or_else(Reply::Failed);
+                    let reply = isolated(|| run_locked(job, known.file.as_deref()))
+                        .unwrap_or_else(Reply::Failed);
                     if window {
                         let _ = reborn_platform::client::sd_write_window(false);
                     }
@@ -195,6 +196,21 @@ impl Known {
             }
         }
         self.save();
+    }
+}
+
+fn run_locked(job: Job, cache: Option<&Path>) -> Reply {
+    let Some(dir) = cache.and_then(Path::parent) else {
+        return run(job);
+    };
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("audioteka.lock"))
+        .and_then(|f| f.lock().map(|()| f));
+    match lock {
+        Ok(_lock) => run(job),
+        Err(e) => Reply::Failed(e.to_string()),
     }
 }
 

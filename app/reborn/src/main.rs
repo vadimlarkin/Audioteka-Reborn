@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-mod artwork;
+use reborn::artwork;
 mod background;
 mod books;
 mod buttons;
@@ -259,7 +259,11 @@ fn update_screen_waits(
         && !matches!(queued, Some(UpdateStage(_) | UpdateApply))
 }
 
+mod manual_sync;
 struct Runtime {
+    sync_poll: Option<std::time::Instant>,
+    sync_background: bool,
+    sync_reply: Option<std::sync::mpsc::Receiver<(String, bool)>>,
     /// A task the owner started while the platform worker was busy (a status
     /// observation takes seconds). Dropping it left the one-step update at
     /// step 1 with no download running until a restart; it now starts as
@@ -910,8 +914,7 @@ fn update_health(
     (reasons.is_empty(), reasons)
 }
 
-/// What a jack change does to playing music (#28): headphones in move a
-/// playing speaker to them; headphones out pause what played in them.
+/// Insertion selects the jack even when paused. Removal pauses only wired playback.
 #[derive(Debug, PartialEq, Eq)]
 enum JackMove {
     ToHeadphones,
@@ -926,7 +929,7 @@ fn jack_move(
     before: Option<bool>,
     speaker_active: bool,
 ) -> JackMove {
-    if wired && active && plugged && speaker_active {
+    if plugged && (!wired || (active && speaker_active)) {
         JackMove::ToHeadphones
     } else if wired && active && !plugged && before == Some(true) && !speaker_active {
         JackMove::Pause

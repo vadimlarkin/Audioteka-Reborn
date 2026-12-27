@@ -345,6 +345,7 @@ const HELP: &[Help] = &[
         "",
     ),
     help("time_zone", "Where you are, for the clock.", ""),
+    help("sync_now", "Sync music on any Wi-Fi, including a phone hotspot.", ""),
     help(
         "error_reports",
         "Send the player's logs to the developer when something goes wrong.",

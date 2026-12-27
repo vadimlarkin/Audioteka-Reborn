@@ -242,7 +242,11 @@ impl Renderer {
                     Tex::Thumb(key) => match self.thumbs.get_mut(&key) {
                         Some(slot) => {
                             slot.used = self.frame;
-                            let [x, y, w, h] = cropped(level_source(THUMB_SIZE, drawn_edge(q)), q);
+                            let [x, y, w, h] = if q.src == crate::BACKDROP {
+                                crate::backdrop_source()
+                            } else {
+                                cropped(level_source(THUMB_SIZE, drawn_edge(q)), q)
+                            };
                             let cx = (slot.cell % THUMB_COLUMNS * THUMB_CELL_W) as f32;
                             let cy = (slot.cell / THUMB_COLUMNS * THUMB_CELL_H) as f32;
                             (7, [cx + x, cy + y, w, h])

@@ -287,3 +287,19 @@ fn a_peer_is_logged_when_it_changes_not_every_snapshot() {
     s.available = false;
     assert!(auto.changed_peers(&s).is_empty());
 }
+
+#[test]
+fn plug_blocks_automatic_bluetooth_even_after_reconnect() {
+    let mut auto = AutoOutput::default();
+    let mut s = status("AA", "/a");
+    let wired = AudioOutput::Wired;
+    assert_eq!(auto.next_for_jack(&s, &wired, Some(true)), None);
+    s.devices[0].connected = false;
+    assert_eq!(auto.next_for_jack(&s, &wired, Some(true)), None);
+    s.devices[0].connected = true;
+    assert_eq!(auto.next_for_jack(&s, &wired, Some(true)), None);
+    assert_eq!(
+        auto.next_for_jack(&s, &wired, Some(false)).as_deref(),
+        Some("AA")
+    );
+}

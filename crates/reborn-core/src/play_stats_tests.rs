@@ -84,3 +84,48 @@ fn recently_added_is_newest_file_first() {
     let tracks = vec![song("old", 10), song("new", 30), song("mid", 20)];
     assert_eq!(recently_added(&tracks), vec![1, 2, 0]);
 }
+
+#[test]
+fn incoming_counts_preserves_concurrent_listens_and_rating_edits() {
+    let dir = std::env::temp_dir().join(format!(
+        "sync-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let file = dir.join("play-stats.json");
+    let inbox = dir.join("audioteka-inbox.json");
+    let mut track = song("s", 0);
+    track.path = "/media/sd/Audioteka/iPod/album/s.flac".into();
+    let mut stats = PlayStats::default();
+    stats.listen(&track);
+    stats.listen(&track);
+    stats.set_rating(&track.path, 3);
+    let update = serde_json::json!({
+        (track.path.to_str().unwrap()): {
+            "expected": 0, "rating": 5, "count": 8, "ack": 1
+        }
+    });
+    for _ in 0..2 {
+        crate::atomic_write(&inbox, &serde_json::to_vec(&update).unwrap()).unwrap();
+        stats.import_sync(&file).unwrap();
+        stats = PlayStats::load(&file);
+        assert_eq!(stats.plays(&track), 9);
+        assert_eq!(stats.rating(&track.path), 3);
+        assert_eq!(stats.local_plays[track.path.to_str().unwrap()], 2);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn server_counts_do_not_invent_recent_listens() {
+    let tracks = [song("remote", 0)];
+    let mut stats = PlayStats::default();
+    stats.songs.insert(
+        tracks[0].path.to_string_lossy().into_owned(),
+        Stat { plays: 4, last: 0 },
+    );
+    assert!(stats.recently_played(&tracks).is_empty());
+    assert_eq!(stats.most_played(&tracks), vec![0]);
+}

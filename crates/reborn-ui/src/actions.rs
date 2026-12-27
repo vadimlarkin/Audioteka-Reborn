@@ -430,6 +430,11 @@ impl Ui {
         if delta == 0 {
             return;
         }
+        if matches!(m.navigation.modal, Some(Modal::Rating(_))) {
+            m.navigation.modal_focus =
+                (m.navigation.modal_focus as i32 + delta.signum()).clamp(0, 5) as usize;
+            return;
+        }
         let modal = m.navigation.modal.is_some();
         let rows = if modal {
             Some(self.modal_rows(m, tracks))
@@ -598,6 +603,9 @@ impl Ui {
         }
         if let Some(name) = key.strip_prefix("task:") {
             return Effect::Platform(platform_task(name));
+        }
+        if key == "sync_now" {
+            return Effect::SyncNow;
         }
         if key == "report_toggle" {
             let on = m.platform.snapshot.reports.as_ref().and_then(|r| r.enabled) == Some(true);

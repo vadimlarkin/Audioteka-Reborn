@@ -2,7 +2,7 @@
 //! the radio daemon's (it applies the owner's choice when a headset connects or its stream stops).
 use crate::*;
 
-/// Bluetooth headphones win over the headphone jack. The first time a
+/// Bluetooth can take over an empty jack. The first time a
 /// connected peer's playback PCM is ready, audio moves to it (playback
 /// continues there). Once per connection: choosing the jack afterwards sticks
 /// until the peer reconnects, and a codec change that recreates the PCM is not
@@ -235,6 +235,21 @@ impl AutoOutput {
             );
         }
     }
+    /// Defer automatic routing for as long as a plug is present. Manual
+    /// output selection goes through Runtime::switch and remains available.
+    pub(crate) fn next_for_jack(
+        &mut self,
+        status: &bluetooth::Status,
+        output: &AudioOutput,
+        headphones: Option<bool>,
+    ) -> Option<String> {
+        if headphones == Some(true) {
+            self.observe(status);
+            return None;
+        }
+        self.next(status, output)
+    }
+
     pub(crate) fn next(
         &mut self,
         status: &bluetooth::Status,
